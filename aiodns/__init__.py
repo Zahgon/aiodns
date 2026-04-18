@@ -96,92 +96,28 @@ class DNSResolver:
     def _make_channel(self, **kwargs: Any) -> tuple[bool, pycares.Channel]:
         # pycares 5+ uses event_thread by default when sock_state_cb
         # is not provided
-        try:
-            return True, pycares.Channel(timeout=self._timeout, **kwargs)
-        except pycares.AresError as e:
-            if sys.platform == 'linux':
-                _LOGGER.warning(
-                    'Failed to create DNS resolver channel with automatic '
-                    'monitoring of resolver configuration changes. This '
-                    'usually means the system ran out of inotify watches. '
-                    'Falling back to socket state callback. Consider '
-                    'increasing the system inotify watch limit: %s',
-                    e,
-                )
-            else:
-                _LOGGER.warning(
-                    'Failed to create DNS resolver channel with automatic '
-                    'monitoring of resolver configuration changes. '
-                    'Falling back to socket state callback: %s',
-                    e,
-                )
-        # Fall back to sock_state_cb (needs SelectorEventLoop on Windows)
-        if sys.platform == 'win32' and not isinstance(
-            self.loop, asyncio.SelectorEventLoop
-        ):
-            try:
-                import winloop
-
-                if not isinstance(self.loop, winloop.Loop):
-                    raise RuntimeError(WINDOWS_SELECTOR_ERR_MSG)
-            except ModuleNotFoundError as ex:
-                raise RuntimeError(WINDOWS_SELECTOR_ERR_MSG) from ex
-        # Use weak reference for deterministic cleanup. Without it there's a
-        # reference cycle (DNSResolver -> _channel -> callback -> DNSResolver).
-        # Python 3.4+ can handle cycles with __del__, but weak ref ensures
-        # cleanup happens immediately when last reference is dropped.
-        weak_self = weakref.ref(self)
-
-        def sock_state_cb_wrapper(
-            fd: int, readable: bool, writable: bool
-        ) -> None:
-            this = weak_self()
-            if this is not None:
-                this._sock_state_cb(fd, readable, writable)
-
-        return False, pycares.Channel(
-            sock_state_cb=sock_state_cb_wrapper,
-            timeout=self._timeout,
-            **kwargs,
-        )
+        pass
 
     @property
     def nameservers(self) -> Sequence[str]:
         # pycares 5.x returns servers with port (e.g., '8.8.8.8:53')
         # Strip port for backward compatibility with pycares 4.x
-        return [s.rsplit(':', 1)[0] for s in self._channel.servers]
+        pass
 
     @nameservers.setter
     def nameservers(self, value: Iterable[str | bytes]) -> None:
-        self._channel.servers = value
+        pass
 
     def _callback(
         self, fut: asyncio.Future[_T], result: _T, errorno: int | None
     ) -> None:
-        if fut.cancelled():
-            return
-        if errorno is not None:
-            fut.set_exception(
-                error.DNSError(errorno, pycares.errno.strerror(errorno))
-            )
-        else:
-            fut.set_result(result)
+        pass
 
     def _get_future_callback(
         self,
     ) -> tuple[asyncio.Future[_T], Callable[[_T, int | None], None]]:
         """Return a future and a callback to set the result of the future."""
-        cb: Callable[[_T, int | None], None]
-        future: asyncio.Future[_T] = self.loop.create_future()
-        if self._event_thread:
-            cb = functools.partial(  # type: ignore[assignment]
-                self.loop.call_soon_threadsafe,
-                self._callback,  # type: ignore[arg-type]
-                future,
-            )
-        else:
-            cb = functools.partial(self._callback, future)
-        return future, cb
+        pass
 
     def _query_callback(
         self,
@@ -191,31 +127,13 @@ class DNSResolver:
         errorno: int | None,
     ) -> None:
         """Callback for query that converts results to compatible format."""
-        if fut.cancelled():
-            return
-        if errorno is not None:
-            fut.set_exception(
-                error.DNSError(errorno, pycares.errno.strerror(errorno))
-            )
-        else:
-            fut.set_result(convert_result(result, qtype))
+        pass
 
     def _get_query_future_callback(
         self, qtype: int
     ) -> tuple[asyncio.Future[QueryResult], Callable[..., None]]:
         """Return a future and callback for query with result conversion."""
-        future: asyncio.Future[QueryResult] = self.loop.create_future()
-        cb: Callable[..., None]
-        if self._event_thread:
-            cb = functools.partial(  # type: ignore[assignment]
-                self.loop.call_soon_threadsafe,
-                self._query_callback,  # type: ignore[arg-type]
-                future,
-                qtype,
-            )
-        else:
-            cb = functools.partial(self._query_callback, future, qtype)
-        return future, cb
+        pass
 
     @overload
     def query(
@@ -266,55 +184,13 @@ class DNSResolver:
         self, host: str, qtype: str, qclass: str | None = None
     ) -> asyncio.Future[list[Any]] | asyncio.Future[Any]:
         """Query DNS records (deprecated, use query_dns instead)."""
-        warnings.warn(
-            'query() is deprecated, use query_dns() instead',
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        try:
-            qtype_int = query_type_map[qtype]
-        except KeyError as e:
-            raise ValueError(f'invalid query type: {qtype}') from e
-        qclass_int: int | None = None
-        if qclass is not None:
-            try:
-                qclass_int = query_class_map[qclass]
-            except KeyError as e:
-                raise ValueError(f'invalid query class: {qclass}') from e
-
-        fut, cb = self._get_query_future_callback(qtype_int)
-        if qclass_int is not None:
-            self._channel.query(
-                host, qtype_int, query_class=qclass_int, callback=cb
-            )
-        else:
-            self._channel.query(host, qtype_int, callback=cb)
-        return fut
+        pass
 
     def query_dns(
         self, host: str, qtype: str, qclass: str | None = None
     ) -> asyncio.Future[pycares.DNSResult]:
         """Query DNS records, returning native pycares 5.x DNSResult."""
-        try:
-            qtype_int = query_type_map[qtype]
-        except KeyError as e:
-            raise ValueError(f'invalid query type: {qtype}') from e
-        qclass_int: int | None = None
-        if qclass is not None:
-            try:
-                qclass_int = query_class_map[qclass]
-            except KeyError as e:
-                raise ValueError(f'invalid query class: {qclass}') from e
-
-        fut: asyncio.Future[pycares.DNSResult]
-        fut, cb = self._get_future_callback()
-        if qclass_int is not None:
-            self._channel.query(
-                host, qtype_int, query_class=qclass_int, callback=cb
-            )
-        else:
-            self._channel.query(host, qtype_int, callback=cb)
-        return fut
+        pass
 
     def _gethostbyname_callback(
         self,
@@ -324,21 +200,7 @@ class DNSResolver:
         errorno: int | None,
     ) -> None:
         """Callback for gethostbyname that converts AddrInfoResult."""
-        if fut.cancelled():
-            return
-        if errorno is not None:
-            fut.set_exception(
-                error.DNSError(errorno, pycares.errno.strerror(errorno))
-            )
-        else:
-            assert result is not None  # noqa: S101
-            # node.addr is (address_bytes, port) - extract and decode
-            addresses = [node.addr[0].decode() for node in result.nodes]
-            # Get canonical name from cnames if available
-            name = result.cnames[0].name if result.cnames else host
-            fut.set_result(
-                AresHostResult(name=name, aliases=[], addresses=addresses)
-            )
+        pass
 
     def gethostbyname(
         self, host: str, family: socket.AddressFamily
@@ -349,24 +211,7 @@ class DNSResolver:
         Deprecated: Use getaddrinfo() instead. This is implemented using
         getaddrinfo as pycares 5.x removed the gethostbyname method.
         """
-        warnings.warn(
-            'gethostbyname() is deprecated, use getaddrinfo() instead',
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        fut: asyncio.Future[AresHostResult] = self.loop.create_future()
-        cb: Callable[..., None]
-        if self._event_thread:
-            cb = functools.partial(  # type: ignore[assignment]
-                self.loop.call_soon_threadsafe,
-                self._gethostbyname_callback,  # type: ignore[arg-type]
-                fut,
-                host,
-            )
-        else:
-            cb = functools.partial(self._gethostbyname_callback, fut, host)
-        self._channel.getaddrinfo(host, None, family=family, callback=cb)
-        return fut
+        pass
 
     def getaddrinfo(
         self,
@@ -377,108 +222,33 @@ class DNSResolver:
         type: int = 0,
         flags: int = 0,
     ) -> asyncio.Future[pycares.AddrInfoResult]:
-        fut: asyncio.Future[pycares.AddrInfoResult]
-        fut, cb = self._get_future_callback()
-        self._channel.getaddrinfo(
-            host,
-            port,
-            family=family,
-            type=type,
-            proto=proto,
-            flags=flags,
-            callback=cb,
-        )
-        return fut
+        pass
 
     def getnameinfo(
         self,
         sockaddr: tuple[str, int] | tuple[str, int, int, int],
         flags: int = 0,
     ) -> asyncio.Future[pycares.NameInfoResult]:
-        fut: asyncio.Future[pycares.NameInfoResult]
-        fut, cb = self._get_future_callback()
-        self._channel.getnameinfo(sockaddr, flags, callback=cb)
-        return fut
+        pass
 
     def gethostbyaddr(self, name: str) -> asyncio.Future[pycares.HostResult]:
-        fut: asyncio.Future[pycares.HostResult]
-        fut, cb = self._get_future_callback()
-        self._channel.gethostbyaddr(name, callback=cb)
-        return fut
+        pass
 
     def cancel(self) -> None:
-        self._channel.cancel()
+        pass
 
     def _sock_state_cb(self, fd: int, readable: bool, writable: bool) -> None:
-        if readable or writable:
-            if readable:
-                self.loop.add_reader(
-                    fd, self._channel.process_fd, fd, pycares.ARES_SOCKET_BAD
-                )
-                self._read_fds.add(fd)
-            if writable:
-                self.loop.add_writer(
-                    fd, self._channel.process_fd, pycares.ARES_SOCKET_BAD, fd
-                )
-                self._write_fds.add(fd)
-            if self._timer is None:
-                self._start_timer()
-        else:
-            # socket is now closed
-            if fd in self._read_fds:
-                self._read_fds.discard(fd)
-                self.loop.remove_reader(fd)
-
-            if fd in self._write_fds:
-                self._write_fds.discard(fd)
-                self.loop.remove_writer(fd)
-
-            if (
-                not self._read_fds
-                and not self._write_fds
-                and self._timer is not None
-            ):
-                self._timer.cancel()
-                self._timer = None
+        pass
 
     def _timer_cb(self) -> None:
-        if self._read_fds or self._write_fds:
-            self._channel.process_fd(
-                pycares.ARES_SOCKET_BAD, pycares.ARES_SOCKET_BAD
-            )
-            self._start_timer()
-        else:
-            self._timer = None
+        pass
 
     def _start_timer(self) -> None:
-        timeout = self._timeout
-        if timeout is None or timeout < 0 or timeout > 1:
-            timeout = 1
-        elif timeout == 0:
-            timeout = 0.1
-
-        self._timer = self.loop.call_later(timeout, self._timer_cb)
+        pass
 
     def _cleanup(self) -> None:
         """Cleanup timers and file descriptors when closing resolver."""
-        if self._closed:
-            return
-        # Mark as closed first to prevent double cleanup
-        self._closed = True
-        # Cancel timer if running
-        if self._timer is not None:
-            self._timer.cancel()
-            self._timer = None
-
-        # Remove all file descriptors
-        for fd in self._read_fds:
-            self.loop.remove_reader(fd)
-        for fd in self._write_fds:
-            self.loop.remove_writer(fd)
-
-        self._read_fds.clear()
-        self._write_fds.clear()
-        self._channel.close()
+        pass
 
     async def close(self) -> None:
         """
@@ -487,9 +257,7 @@ class DNSResolver:
         This should be called to ensure all resources are properly released.
         After calling close(), the resolver should not be used again.
         """
-        if not self._closed:
-            self._channel.cancel()
-        self._cleanup()
+        pass
 
     async def __aenter__(self) -> DNSResolver:
         """Enter the async context manager."""
